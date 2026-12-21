@@ -124,22 +124,22 @@ const createLeaveRequest = async (req, res, next) => {
     const parentVerifyUrl = buildVerifyUrl(rawParentToken, 'parent');
     const whatsappLinks = buildParentWhatsAppLinks({ leave, verifyUrl: parentVerifyUrl });
 
-    // Background automatic email to Primary Parent
-    const emailResult = await sendParentApprovalEmail({
-      leave,
-      verifyUrl: parentVerifyUrl,
-    });
-
     res.status(201).json({
       success: true,
-      message: 'Leave request submitted. Parent approval email dispatched.',
+      message: 'Leave request submitted. Parent approval email is being sent.',
       leave,
       notifications: {
-        email: emailResult,
+        email: { queued: true },
         ...whatsappLinks,
         parentVerifyUrl,
       },
     });
+
+    // Fire-and-forget in background so form submission responds immediately
+    sendParentApprovalEmail({
+      leave,
+      verifyUrl: parentVerifyUrl,
+    }).catch((err) => console.error('[Email] Parent approval email failed:', err.message));
   } catch (error) {
     next(error);
   }
@@ -169,7 +169,10 @@ const getWardenLeaves = async (req, res, next) => {
     if (leaveType) filter.leaveType = leaveType;
 
     const leaves = await LeaveRequest.find(filter)
-      .populate('student', 'fullName admissionNumber courseBranch yearSemester hostelBlock roomNumber email studentMobile photoUrl parentDetails')
+      .populate(
+        'student',
+        'fullName admissionNumber courseBranch yearSemester hostelBlock roomNumber email studentMobile photoUrl parentDetails'
+      )
       .sort({ createdAt: -1 });
 
     res.json({ success: true, count: leaves.length, leaves });
@@ -281,17 +284,22 @@ const decideByToken = async (req, res, next) => {
         parentLeave.overallStatus = 'rejected';
         await parentLeave.save();
 
-        if (studentDoc?.email) {
-          await sendStudentFinalDecisionEmail({ leave: parentLeave, studentEmail: studentDoc.email });
-        }
-
-        return res.json({
+        res.json({
           success: true,
           gate: 'parent',
           decision: 'rejected',
           message: 'Parent rejection recorded. Request closed.',
           leave: parentLeave,
         });
+
+        if (studentDoc?.email) {
+          sendStudentFinalDecisionEmail({
+            leave: parentLeave,
+            studentEmail: studentDoc.email,
+          }).catch((err) => console.error('[Email] Student rejection email failed:', err.message));
+        }
+
+        return;
       }
 
       // Parent Approved -> Unlock Gate 2 (Warden) & generate Warden single-use token
@@ -305,22 +313,25 @@ const decideByToken = async (req, res, next) => {
       await parentLeave.save();
 
       const wardenVerifyUrl = buildVerifyUrl(rawWardenToken, 'warden');
-      const wardenEmailResult = await sendWardenApprovalEmail({
-        leave: parentLeave,
-        verifyUrl: wardenVerifyUrl,
-      });
 
-      return res.json({
+      res.json({
         success: true,
         gate: 'parent',
         decision: 'approved',
         message: 'Parent Verified ✓. Request sent to Chief Warden for final approval.',
         leave: parentLeave,
         notifications: {
-          wardenEmail: wardenEmailResult,
+          wardenEmail: { queued: true },
           wardenWhatsAppUrl: buildWardenWhatsAppUrl(parentLeave, wardenVerifyUrl),
         },
       });
+
+      sendWardenApprovalEmail({
+        leave: parentLeave,
+        verifyUrl: wardenVerifyUrl,
+      }).catch((err) => console.error('[Email] Warden approval email failed:', err.message));
+
+      return;
     }
 
     // 2. Try Gate 2: Warden Token
@@ -360,11 +371,8 @@ const decideByToken = async (req, res, next) => {
       await wardenLeave.save();
 
       const studentDoc = await User.findById(wardenLeave.student).select('email');
-      if (studentDoc?.email) {
-        await sendStudentFinalDecisionEmail({ leave: wardenLeave, studentEmail: studentDoc.email });
-      }
 
-      return res.json({
+      res.json({
         success: true,
         gate: 'warden',
         decision,
@@ -374,6 +382,15 @@ const decideByToken = async (req, res, next) => {
             : 'Leave request rejected by Warden.',
         leave: wardenLeave,
       });
+
+      if (studentDoc?.email) {
+        sendStudentFinalDecisionEmail({
+          leave: wardenLeave,
+          studentEmail: studentDoc.email,
+        }).catch((err) => console.error('[Email] Student final decision email failed:', err.message));
+      }
+
+      return;
     }
 
     return res.status(404).json({
@@ -427,15 +444,19 @@ const wardenDashboardDecision = async (req, res, next) => {
     await leave.save();
 
     const studentDoc = await User.findById(leave.student).select('email');
-    if (studentDoc?.email) {
-      await sendStudentFinalDecisionEmail({ leave, studentEmail: studentDoc.email });
-    }
 
     res.json({
       success: true,
       message: decision === 'approved' ? 'Gate Pass approved.' : 'Leave request rejected.',
       leave,
     });
+
+    if (studentDoc?.email) {
+      sendStudentFinalDecisionEmail({
+        leave,
+        studentEmail: studentDoc.email,
+      }).catch((err) => console.error('[Email] Student final decision email failed:', err.message));
+    }
   } catch (error) {
     next(error);
   }
