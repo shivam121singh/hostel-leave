@@ -11,26 +11,15 @@ const {
   sendWardenApprovalEmail,
   sendStudentFinalDecisionEmail,
 } = require('../services/emailService');
-const { buildParentWhatsAppLinks, buildWhatsAppLink } = require('../services/whatsappService');
+const {
+  buildParentWhatsAppLinks,
+  buildWardenWhatsAppLink,
+} = require('../services/whatsappService');
 
 const getClientUrl = () => (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
 
 const buildVerifyUrl = (rawToken, gate) =>
   `${getClientUrl()}/verify-leave/${rawToken}?gate=${gate}`;
-
-const buildWardenWhatsAppUrl = (leave, verifyUrl) => {
-  const snap = leave.contactSnapshot;
-  const text = [
-    `Galgotias Hostel — Warden Approval (${leave.passId})`,
-    `Parent Verified ✓`,
-    `Student: ${snap.studentName} (${snap.admissionNumber})`,
-    `Room: ${snap.hostelBlock || ''} ${snap.roomNumber || ''}`.trim(),
-    `Destination: ${leave.destination}`,
-    `Review Link (24h): ${verifyUrl}`,
-  ].join('\n');
-
-  return buildWhatsAppLink('', text);
-};
 
 // @desc    Student submits Home Leave or Night Outpass request
 // @route   POST /api/leaves
@@ -322,7 +311,10 @@ const decideByToken = async (req, res, next) => {
         leave: parentLeave,
         notifications: {
           wardenEmail: { queued: true },
-          wardenWhatsAppUrl: buildWardenWhatsAppUrl(parentLeave, wardenVerifyUrl),
+          wardenWhatsAppUrl: buildWardenWhatsAppLink({
+            leave: parentLeave,
+            verifyUrl: wardenVerifyUrl,
+          }),
         },
       });
 

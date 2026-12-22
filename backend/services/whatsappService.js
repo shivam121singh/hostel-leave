@@ -23,7 +23,7 @@ const buildParentWhatsAppLinks = ({ leave, verifyUrl }) => {
     `Room: ${snap.hostelBlock || ''} ${snap.roomNumber || ''}`.trim(),
     `Type: ${typeLabel}`,
     `Destination: ${leave.destination}`,
-    `Approve/Reject (1-tap, 24h): ${verifyUrl}`,
+    `Approve/Reject (24h link): ${verifyUrl}`,
   ].join('\n');
 
   return {
@@ -32,8 +32,28 @@ const buildParentWhatsAppLinks = ({ leave, verifyUrl }) => {
   };
 };
 
+// Stage 2: Build WhatsApp notification link for the Warden (reads WARDEN_WHATSAPP_NUMBER from Render)
+const buildWardenWhatsAppLink = ({ leave, verifyUrl }) => {
+  const wardenPhone = process.env.WARDEN_WHATSAPP_NUMBER || '';
+  if (!wardenPhone) return null;
+
+  const snap = leave.contactSnapshot;
+  const typeLabel = leave.leaveType === 'home_leave' ? 'Home Leave' : 'Night Outpass (after 8 PM)';
+  const text = [
+    `[Parent Verified] Galgotias Hostel Leave (${leave.passId})`,
+    `Student: ${snap.studentName} (${snap.admissionNumber})`,
+    `Room: ${snap.hostelBlock || ''} ${snap.roomNumber || ''}`.trim(),
+    `Type: ${typeLabel}`,
+    `Destination: ${leave.destination}`,
+    `Warden Approval Link: ${verifyUrl}`,
+  ].join('\n');
+
+  return buildWhatsAppLink(wardenPhone, text);
+};
+
 module.exports = {
   normalizePhoneForWa,
   buildWhatsAppLink,
   buildParentWhatsAppLinks,
+  buildWardenWhatsAppLink,
 };
