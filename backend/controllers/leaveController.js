@@ -12,7 +12,8 @@ const {
   sendStudentFinalDecisionEmail,
 } = require('../services/emailService');
 const {
-  buildParentWhatsAppLinks,
+  sendParentApprovalWhatsApp,
+  sendWardenApprovalWhatsApp,
   buildWardenWhatsAppLink,
 } = require('../services/whatsappService');
 
@@ -72,7 +73,7 @@ const createLeaveRequest = async (req, res, next) => {
       passId = generatePassId();
     }
 
-    // Gate 1 single-use token (raw returned only in outbound links)
+    // Gate 1 single-use token (never returned to the student's browser)
     const rawParentToken = generateRawToken();
 
     const leave = await LeaveRequest.create({
@@ -111,17 +112,11 @@ const createLeaveRequest = async (req, res, next) => {
     });
 
     const parentVerifyUrl = buildVerifyUrl(rawParentToken, 'parent');
-    const whatsappLinks = buildParentWhatsAppLinks({ leave, verifyUrl: parentVerifyUrl });
 
     res.status(201).json({
       success: true,
-      message: 'Leave request submitted. Parent approval email is being sent.',
+      message: 'Leave request submitted. Approval link sent to registered parent via Email and WhatsApp.',
       leave,
-      notifications: {
-        email: { queued: true },
-        ...whatsappLinks,
-        parentVerifyUrl,
-      },
     });
 
     // Fire-and-forget in background so form submission responds immediately
@@ -129,6 +124,11 @@ const createLeaveRequest = async (req, res, next) => {
       leave,
       verifyUrl: parentVerifyUrl,
     }).catch((err) => console.error('[Email] Parent approval email failed:', err.message));
+
+    sendParentApprovalWhatsApp({
+      leave,
+      verifyUrl: parentVerifyUrl,
+    }).catch((err) => console.error('[WhatsApp] Parent Twilio send failed:', err.message));
   } catch (error) {
     next(error);
   }
@@ -322,6 +322,11 @@ const decideByToken = async (req, res, next) => {
         leave: parentLeave,
         verifyUrl: wardenVerifyUrl,
       }).catch((err) => console.error('[Email] Warden approval email failed:', err.message));
+
+      sendWardenApprovalWhatsApp({
+        leave: parentLeave,
+        verifyUrl: wardenVerifyUrl,
+      }).catch((err) => console.error('[WhatsApp] Warden Twilio send failed:', err.message));
 
       return;
     }
